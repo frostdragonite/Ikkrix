@@ -19,11 +19,13 @@ class MyBot(commands.Bot):
         await self.add_cog(reminder_checker)
         await self.load_extension("core.admin_commands")
 
-        # Load panels from the panels folder
-        for file in os.listdir("./panels"):
-            if file.endswith(".py") and not file.startswith("__"):
-                await self.load_extension(f"panels.{file[:-3]}")
-        
+        # Load BSS panels and other features (each .py file is one extension)
+        base_dir = os.path.dirname(os.path.abspath(__file__))
+        for package in ("panels", "features"):
+            for file in sorted(os.listdir(os.path.join(base_dir, package))):
+                if file.endswith(".py") and not file.startswith("__"):
+                    await self.load_extension(f"{package}.{file[:-3]}")
+
         await self.tree.sync()
 
     async def on_ready(self):

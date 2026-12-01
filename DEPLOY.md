@@ -30,3 +30,13 @@ Config is stored in `panel_config.json`. On many hosts, redeploy = fresh filesys
 ## Alternative: database
 
 For multiple instances or more structure, you can later move config to a database (e.g. Railway PostgreSQL) and change `core/config_service.py` to read/write there instead of the JSON file.
+
+---
+
+## Facebook reel downloader (`features/fb_reels.py`)
+
+- The repo now has a `Dockerfile`, so Railway builds from it (this is what installs **ffmpeg**). Env vars and the `/data` volume work exactly as before.
+- Downloaded videos go to a temp folder and are deleted after upload — they never touch the volume.
+- Bot permissions needed in the channel: *Send Messages*, *Attach Files*, *Read Message History*; *Manage Messages* is optional (lets the bot hide the original link preview).
+- If Facebook starts blocking Railway's IP (errors like "login required" / "rate limit"), set `PROXY_URL=http://user:pass@host:port` to a residential proxy.
+- If downloads break after a Facebook change, just redeploy — the build installs the newest yt-dlp.
