@@ -18,6 +18,7 @@ import os
 import re
 import shutil
 import tempfile
+from datetime import datetime, timezone
 
 import discord
 import yt_dlp
@@ -104,9 +105,93 @@ def _download(url: str, outdir: str, max_bytes: int) -> dict:
         raise VideoRejected("the video was too large to download.")
     return {
         "filepath": downloads[0]["filepath"],
-        "title": info.get("title") or info.get("description") or "",
+        "title": info.get("title") or "",
+        "description": info.get("description") or "",
         "duration": duration,
+        "uploader": info.get("uploader") or info.get("channel") or "",
+        "uploader_url": info.get("uploader_url") or info.get("channel_url") or "",
+        "webpage_url": info.get("webpage_url") or url,
+        "view_count": info.get("view_count"),
+        "like_count": info.get("like_count"),
+        "timestamp": info.get("timestamp"),
+        "upload_date": info.get("upload_date"),
     }
+
+
+# ---------------------------------------------------------------------------
+# Embed
+# ---------------------------------------------------------------------------
+FB_BLUE = 0x1877F2
+# Facebook titles look like: "25K views · 852 reactions | caption | Uploader"
+_TITLE_COUNT_RE = {
+    "views": re.compile(r"([\d.,]+\s*[KMB]?)\s*views?\b", re.IGNORECASE),
+    "reactions": re.compile(r"([\d.,]+\s*[KMB]?)\s*(?:reactions?|likes?)\b", re.IGNORECASE),
+}
+
+
+def _count_text(value, title: str, kind: str) -> str:
+    """Use the real count if yt-dlp has it, else pull it out of the title, else '—'."""
+    if isinstance(value, int):
+        return f"{value:,}"
+    m = _TITLE_COUNT_RE[kind].search(title or "")
+    return m.group(1).replace(" ", "") if m else "—"
+
+
+def _caption_from_title(title: str) -> str:
+    """Strip the 'views · reactions' prefix and '| Uploader' suffix from a Facebook title."""
+    parts = [p.strip() for p in (title or "").split("|")]
+    if len(parts) >= 3:
+        return " | ".join(parts[1:-1])
+    if len(parts) == 2:
+        return parts[1] if _TITLE_COUNT_RE["views"].search(parts[0]) else parts[0]
+    return "" if _TITLE_COUNT_RE["views"].search(parts[0]) else parts[0]
+
+
+def _uploader_from_title(title: str) -> str:
+    parts = [p.strip() for p in (title or "").split("|")]
+    return parts[-1] if len(parts) >= 2 else ""
+
+
+def build_embed(info: dict) -> discord.Embed:
+    """
+    Author:  Uploader • 0:42      (links to the uploader's page when known)
+    Title:   original post        (links to the Facebook post)
+    Body:    caption
+    Fields:  Views | Reactions
+    Footer:  Facebook • <post time, shown in each viewer's timezone by Discord>
+    """
+    title = info.get("title", "")
+    uploader = info.get("uploader") or _uploader_from_title(title) or "Facebook"
+    duration = int(info.get("duration") or 0)
+
+    caption = (info.get("description") or _caption_from_title(title)).strip()
+    if len(caption) > 1500:
+        caption = caption[:1497] + "…"
+
+    embed = discord.Embed(
+        title="original post",
+        url=info.get("webpage_url"),
+        description=caption or None,
+        color=FB_BLUE,
+    )
+    embed.set_author(
+        name=f"{uploader} • {duration // 60}:{duration % 60:02d}",
+        url=info.get("uploader_url") or None,
+    )
+    embed.add_field(name="Views", value=_count_text(info.get("view_count"), title, "views"))
+    embed.add_field(name="Reactions", value=_count_text(info.get("like_count"), title, "reactions"))
+
+    # Footer: a real timestamp renders as "Today at 11:18" etc. in each viewer's timezone.
+    # With only a date (no time) we show the date as text rather than invent a time.
+    timestamp, upload_date = info.get("timestamp"), str(info.get("upload_date") or "")
+    if timestamp:
+        embed.timestamp = datetime.fromtimestamp(int(timestamp), tz=timezone.utc)
+        embed.set_footer(text="Facebook")
+    elif len(upload_date) == 8:
+        embed.set_footer(text=f"Facebook • Posted {upload_date[6:8]}/{upload_date[4:6]}/{upload_date[0:4]}")
+    else:
+        embed.set_footer(text="Facebook")
+    return embed
 
 
 async def _shrink(src: str, dst: str, duration: float, max_bytes: int) -> bool:
@@ -199,11 +284,9 @@ class FacebookReels(commands.Cog):
                         )
                         return False
 
-                lines = info["title"].strip().splitlines()
-                title = lines[0][:200] if lines else None
                 try:
                     await message.reply(
-                        content=title,
+                        embed=build_embed(info),
                         file=discord.File(path, filename="video.mp4"),
                         mention_author=False,
                     )
