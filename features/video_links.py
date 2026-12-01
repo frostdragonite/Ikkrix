@@ -29,9 +29,10 @@ from discord.ext import commands
 from core.usage_log import describe_place, describe_user, log
 
 class Platform:
-    def __init__(self, name: str, color: int, pattern: str, stats: list,
+    def __init__(self, name: str, domain: str, color: int, pattern: str, stats: list,
                  may_have_no_video: bool = False):
         self.name = name
+        self.domain = domain
         self.color = color
         # (label shown in the embed, yt-dlp info field) in display order
         self.stats = stats
@@ -40,11 +41,16 @@ class Platform:
         # chat, a failed lookup is ignored silently instead of replying with an error.
         self.may_have_no_video = may_have_no_video
 
+    @property
+    def icon_url(self) -> str:
+        """Small site logo for the embed footer (Google's public favicon service, PNG)."""
+        return f"https://www.google.com/s2/favicons?domain={self.domain}&sz=64"
+
 
 # Only links that usually point at a video/post, so profile/page links are ignored.
 PLATFORMS = [
     Platform(
-        "Facebook", 0x1877F2,
+        "Facebook", "facebook.com", 0x1877F2,
         stats=[("Views", "view_count"), ("Reactions", "like_count"),
                ("Comments", "comment_count"), ("Shares", "repost_count")],
         pattern=r"https?://(?:[\w-]+\.)?"
@@ -52,21 +58,21 @@ PLATFORMS = [
         r"|facebook\.com/(?:reels?/|share/(?:r|v)/|watch/?\?|[^\s<>]+/videos/|video\.php\?)[^\s<>]*)",
     ),
     Platform(
-        "TikTok", 0xFE2C55,  # TikTok pink (0 would render as "no colour")
+        "TikTok", "tiktok.com", 0xFE2C55,  # TikTok pink (0 would render as "no colour")
         stats=[("Views", "view_count"), ("Likes", "like_count"),
                ("Comments", "comment_count"), ("Shares", "repost_count")],
         pattern=r"https?://(?:(?:www|m)\.)?tiktok\.com/(?:@[\w.-]+/video/\d+|t/\w+)[^\s<>]*"
         r"|https?://(?:vm|vt)\.tiktok\.com/\w+[^\s<>]*",
     ),
     Platform(
-        "X", 0x14171A,
+        "X", "x.com", 0x14171A,
         stats=[("Views", "view_count"), ("Likes", "like_count"),
                ("Reposts", "repost_count"), ("Replies", "comment_count")],
         pattern=r"https?://(?:(?:www|mobile)\.)?(?:x|twitter)\.com/\w+/status/\d+[^\s<>]*",
         may_have_no_video=True,
     ),
     Platform(
-        "Reddit", 0xFF4500,
+        "Reddit", "reddit.com", 0xFF4500,
         stats=[("Upvotes", "like_count"), ("Comments", "comment_count")],
         pattern=r"https?://(?:(?:www|old|new|m|np)\.)?reddit\.com/r/\w+/(?:comments/\w+|s/\w+)[^\s<>]*"
         r"|https?://(?:v\.)?redd\.it/\w+[^\s<>]*",
@@ -116,6 +122,12 @@ def upload_limit(guild) -> int:
     if guild is None:
         return DM_UPLOAD_BYTES
     return min(guild.filesize_limit, MAX_UPLOAD_BYTES)
+
+
+def _clean_post_url(url: str) -> str:
+    """yt-dlp often reports Facebook posts as m.facebook.com/...&_rdr; link the desktop page instead."""
+    url = re.sub(r"^https?://(?:m|mbasic|web)\.facebook\.com/", "https://www.facebook.com/", url)
+    return re.sub(r"[?&]_rdr$", "", url)
 
 
 def _download(url: str, outdir: str, max_bytes: int) -> dict:
@@ -170,8 +182,9 @@ def _download(url: str, outdir: str, max_bytes: int) -> dict:
         "duration": duration,
         "uploader": info.get("uploader") or info.get("channel") or "",
         "uploader_id": info.get("uploader_id") or "",
+        "channel": info.get("channel") or "",  # TikTok: display name (uploader = @handle)
         "uploader_url": info.get("uploader_url") or info.get("channel_url") or "",
-        "webpage_url": info.get("webpage_url") or url,
+        "webpage_url": _clean_post_url(info.get("webpage_url") or url),
         "view_count": info.get("view_count"),
         "like_count": info.get("like_count"),
         "comment_count": info.get("comment_count"),
@@ -195,14 +208,28 @@ _TITLE_COUNT_RE = {
 _TITLE_FALLBACK = {"view_count": "views", "like_count": "reactions"}
 
 
+def _short_count(n: int) -> str:
+    """1270614 -> '1.3M', 68000 -> '68K', 12500 -> '12.5K', 852 -> '852'."""
+    units = ((1_000_000_000, "B"), (1_000_000, "M"), (1_000, "K"))
+    for i, (size, suffix) in enumerate(units):
+        if n >= size:
+            value = round(n / size, 1 if n / size < 100 else 0)
+            if value >= 1000 and i > 0:  # e.g. 999,999 rounds to 1000K -> show 1M
+                size, suffix = units[i - 1]
+                value = round(n / size, 1)
+            return f"{value:.1f}".rstrip("0").rstrip(".") + suffix
+    return str(n)
+
+
 def _count_text(value, title: str, field: str, use_title: bool):
-    """The real count if yt-dlp has it, else (Facebook) one pulled from the title, else None."""
+    """The real count if yt-dlp has it, else (Facebook) one pulled from the title, else None.
+    Always in short form (1.3M, 68K) so exact and title-derived counts look the same."""
     if isinstance(value, int):
-        return f"{value:,}"
+        return _short_count(value)
     if use_title and field in _TITLE_FALLBACK:
         m = _TITLE_COUNT_RE[_TITLE_FALLBACK[field]].search(title or "")
         if m:
-            return m.group(1).replace(" ", "")
+            return m.group(1).replace(" ", "").upper()
     return None
 
 
@@ -223,18 +250,18 @@ def _uploader_from_title(title: str) -> str:
 
 def build_embed(info: dict, platform: "Platform") -> discord.Embed:
     """
-    Author:  Uploader • 0:42      (links to the uploader's page when known)
-    Title:   original post        (links to the post)
+    Author:  Uploader • 0:42      (clicking it opens the original post)
     Body:    caption
     Fields:  per-platform stats (e.g. Views | Likes | ...), missing ones hidden
-    Footer:  Platform • <post time, shown in each viewer's timezone by Discord>
+    Footer:  [icon] Platform • <post time, shown in each viewer's timezone by Discord>
     """
     title = info.get("title", "")
     is_facebook = platform.name == "Facebook"
     duration = int(info.get("duration") or 0)
 
     uploader = (
-        info.get("uploader")
+        (info.get("channel") if platform.name == "TikTok" else "")  # display name, not @handle
+        or info.get("uploader")
         or (_uploader_from_title(title) if is_facebook else "")
         or (f"@{info['uploader_id']}" if info.get("uploader_id") else "")
         or platform.name
@@ -247,15 +274,10 @@ def build_embed(info: dict, platform: "Platform") -> discord.Embed:
     if len(caption) > 1500:
         caption = caption[:1497] + "…"
 
-    embed = discord.Embed(
-        title="original post",
-        url=info.get("webpage_url"),
-        description=caption or None,
-        color=platform.color,
-    )
+    embed = discord.Embed(description=caption or None, color=platform.color)
     embed.set_author(
         name=f"{uploader} • {duration // 60}:{duration % 60:02d}",
-        url=info.get("uploader_url") or None,
+        url=info.get("webpage_url") or None,
     )
     # Stats: only the ones the site actually gave us. All inline; with 4 stats an empty
     # spacer goes after every 2nd one so they show as 2 + 2 instead of 3 + 1.
@@ -273,11 +295,14 @@ def build_embed(info: dict, platform: "Platform") -> discord.Embed:
     timestamp, upload_date = info.get("timestamp"), str(info.get("upload_date") or "")
     if timestamp:
         embed.timestamp = datetime.fromtimestamp(int(timestamp), tz=timezone.utc)
-        embed.set_footer(text=platform.name)
+        embed.set_footer(text=platform.name, icon_url=platform.icon_url)
     elif len(upload_date) == 8:
-        embed.set_footer(text=f"{platform.name} • Posted {upload_date[6:8]}/{upload_date[4:6]}/{upload_date[0:4]}")
+        embed.set_footer(
+            text=f"{platform.name} • Posted {upload_date[6:8]}/{upload_date[4:6]}/{upload_date[0:4]}",
+            icon_url=platform.icon_url,
+        )
     else:
-        embed.set_footer(text=platform.name)
+        embed.set_footer(text=platform.name, icon_url=platform.icon_url)
     return embed
 
 
