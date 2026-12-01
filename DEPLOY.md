@@ -39,7 +39,9 @@ For multiple instances or more structure, you can later move config to a databas
 
 ---
 
-## Facebook reel downloader (`features/fb_reels.py`)
+## Video downloader (`features/video_links.py`)
+
+Re-uploads Facebook, TikTok, X (Twitter) and Reddit videos (max 5 minutes, 10 MB / 50 MB on boosted servers) with an info embed. Works automatically when a link is posted in a server that has the bot, or on demand with `/reel link:` (also usable as a user-installed app — enable *User Install* under Installation in the Developer Portal). X/Reddit links without a video are ignored silently.
 
 - The repo now has a `Dockerfile`, so Railway builds from it (this is what installs **ffmpeg**). Env vars and the `/data` volume work exactly as before.
 - Downloaded videos go to a temp folder and are deleted after upload — they never touch the volume.
