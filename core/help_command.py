@@ -14,21 +14,20 @@ HELP_SECTIONS = [
     (
         "🎬 Videos",
         "Post a **Facebook, TikTok, X or Reddit** video link in chat and I'll re-upload the video "
-        "with its info (max 5 minutes). Or use the command:",
+        "with its info (max 5 minutes)",
         ["reel"],
         False,
     ),
     (
         "🐝 Bee Swarm reminders",
         "Click a button on a panel to start that cooldown. I'll ping you in the reminder channel "
-        "when it's ready. Click it again to cancel or reset. On the Periodic Timers panel, buttons "
-        "toggle Mondo/Puffshroom pings on or off.",
+        "when it's ready. Click it again to cancel or reset.",
         ["my-reminders", "set-respawn-time"],
         False,
     ),
     (
         "🛠️ Admin",
-        "Server setup (needs Administrator):",
+        "Bee Swarm Simulator Reminder Server setup:",
         ["set-panel", "set-panel-order", "setup-favorite-panel-frosty", "set-destination", "dump-panel-config"],
         True,
     ),
