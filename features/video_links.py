@@ -435,10 +435,13 @@ class VideoLinks(commands.Cog):
     # has installed the app to their account (User Install).
     # ------------------------------------------------------------------
     @app_commands.command(name="reel", description="Download a Facebook, TikTok, X or Reddit video and post it here")
-    @app_commands.describe(link="Facebook, TikTok, X (Twitter) or Reddit video link")
+    @app_commands.describe(
+        link="Facebook, TikTok, X (Twitter) or Reddit video link",
+        video_only="Post just the video, without the info card (default: False)",
+    )
     @app_commands.allowed_installs(guilds=True, users=True)
     @app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
-    async def reel(self, interaction: discord.Interaction, link: str):
+    async def reel(self, interaction: discord.Interaction, link: str, video_only: bool = False):
         links = find_links(link)
         if not links:
             await interaction.response.send_message(
@@ -456,7 +459,10 @@ class VideoLinks(commands.Cog):
                     info, path = await self._prepare(url, tmp, limit)
                     video = discord.File(path, filename="video.mp4")
                     try:
-                        await interaction.followup.send(embed=build_embed(info, platform), file=video)
+                        if video_only:
+                            await interaction.followup.send(file=video)
+                        else:
+                            await interaction.followup.send(embed=build_embed(info, platform), file=video)
                     finally:
                         video.close()  # release the file so the temp folder can be deleted (Windows)
                     log.info("/reel %s %s -> posted %s | by %s", platform.name, url, _mb(path),

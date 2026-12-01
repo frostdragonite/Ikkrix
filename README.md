@@ -16,7 +16,7 @@ Type **`/help`** in Discord any time to see the commands you can use.
 | Command | What it does |
 |---|---|
 | `/help` | Shows what the bot can do and its commands (only you see the reply). |
-| `/reel link:` | Downloads a Facebook, TikTok, X or Reddit video and posts it in the channel. |
+| `/reel link: [video_only:]` | Downloads a Facebook, TikTok, X or Reddit video and posts it in the channel. Set `video_only: True` to post just the video without the info card. |
 | `/my-reminders` | Lists your active reminders, grouped by panel (only you see it). |
 | `/set-respawn-time percentage:` | Sets your monster respawn reduction (0–50%) so boss reminders on the Mob Bosses panel are shorter. Reset existing boss reminders afterwards to apply it. |
 
