@@ -214,3 +214,9 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+# Local bot data (docker-compose mounts this as /data)
+data/
+
+# Config temp/backup files
+panel_config.json.tmp
+panel_config.json.corrupt-*

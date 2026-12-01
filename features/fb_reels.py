@@ -7,6 +7,9 @@ video with yt-dlp and uploads it as a reply, then hides the original link embed.
 Requirements: yt-dlp (pip) and ffmpeg (system) for merging HD audio+video and
 for shrinking videos that are over the server's upload limit.
 
+Limits: videos up to 5 minutes; uploads up to the server's limit (10 MB, or 50 MB
+on boosted servers — read from guild.filesize_limit, capped at 50 MB).
+
 Optional env vars:
     PROXY_URL   e.g. http://user:pass@host:port  (use if Facebook blocks the host IP)
 """
@@ -33,9 +36,29 @@ ERROR_DELETE_AFTER = 20  # seconds
 AUDIO_KBPS = 96
 MIN_VIDEO_KBPS = 150  # below this the result is too ugly to bother
 
+MAX_DURATION_SECONDS = 5 * 60
+# Uploads are capped at 10 MB, or 50 MB on servers whose boost level allows it
+# (Discord reports the per-server limit via guild.filesize_limit).
+MAX_UPLOAD_BYTES = 50 * 1024 * 1024
+DM_UPLOAD_BYTES = 10 * 1024 * 1024
+# Safety cap on the raw download before shrinking (a 5-min HD video is well under this).
+MAX_RAW_DOWNLOAD_BYTES = 300 * 1024 * 1024
+
+TRAILING_PUNCTUATION = ").,!?;:'\"|*_~]}"
+
+
+class VideoRejected(Exception):
+    """The video can't be posted (too long, live, ...). Message is shown to the user."""
+
+
+def upload_limit(guild) -> int:
+    if guild is None:
+        return DM_UPLOAD_BYTES
+    return min(guild.filesize_limit, MAX_UPLOAD_BYTES)
+
 
 def _download(url: str, outdir: str, max_bytes: int) -> dict:
-    """Blocking: download the video and return info (filepath, title, duration)."""
+    """Blocking: check the video, download it and return info (filepath, title, duration)."""
     opts = {
         "outtmpl": os.path.join(outdir, "%(id)s.%(ext)s"),
         # Prefer a single file under the limit, else <=720p video+audio, else anything.
@@ -45,7 +68,9 @@ def _download(url: str, outdir: str, max_bytes: int) -> dict:
         ),
         "merge_output_format": "mp4",
         "noplaylist": True,
+        "max_filesize": MAX_RAW_DOWNLOAD_BYTES,
         "quiet": True,
+        "noprogress": True,  # keep download progress bars out of the logs
         "no_warnings": True,
     }
     proxy = os.environ.get("PROXY_URL")
@@ -53,11 +78,34 @@ def _download(url: str, outdir: str, max_bytes: int) -> dict:
         opts["proxy"] = proxy
 
     with yt_dlp.YoutubeDL(opts) as ydl:
-        info = ydl.extract_info(url, download=True)
+        # Look first, download second, so long videos are rejected before any bytes are fetched.
+        info = ydl.extract_info(url, download=False)
+        if info.get("entries") is not None:  # playlist-style result: take the first video
+            entries = [e for e in info["entries"] if e]
+            if not entries:
+                raise VideoRejected("no video found at that link.")
+            info = entries[0]
+
+        if info.get("is_live") or info.get("live_status") == "is_live":
+            raise VideoRejected("it's a live stream.")
+        duration = info.get("duration")
+        if not duration:
+            raise VideoRejected("couldn't tell how long the video is.")
+        if duration > MAX_DURATION_SECONDS:
+            raise VideoRejected(
+                f"it's {int(duration // 60)}:{int(duration % 60):02d} long "
+                f"(max {MAX_DURATION_SECONDS // 60} minutes)."
+            )
+
+        info = ydl.process_ie_result(info, download=True)
+
+    downloads = info.get("requested_downloads") or []
+    if not downloads or not os.path.exists(downloads[0].get("filepath", "")):
+        raise VideoRejected("the video was too large to download.")
     return {
-        "filepath": info["requested_downloads"][0]["filepath"],
+        "filepath": downloads[0]["filepath"],
         "title": info.get("title") or info.get("description") or "",
-        "duration": info.get("duration"),
+        "duration": duration,
     }
 
 
@@ -98,7 +146,9 @@ class FacebookReels(commands.Cog):
     async def on_message(self, message: discord.Message):
         if message.author.bot:
             return
-        urls = list(dict.fromkeys(m.group(0) for m in FB_VIDEO_RE.finditer(message.content)))
+        urls = list(dict.fromkeys(
+            m.group(0).rstrip(TRAILING_PUNCTUATION) for m in FB_VIDEO_RE.finditer(message.content)
+        ))
         if not urls:
             return
 
@@ -114,12 +164,19 @@ class FacebookReels(commands.Cog):
                 pass
 
     async def _handle_url(self, message: discord.Message, url: str) -> bool:
-        limit = message.guild.filesize_limit if message.guild else 10 * 1024 * 1024
+        limit = upload_limit(message.guild)
 
         async with self._sem, message.channel.typing():
             with tempfile.TemporaryDirectory() as tmp:
                 try:
                     info = await asyncio.to_thread(_download, url, tmp, limit)
+                except VideoRejected as e:
+                    await message.reply(
+                        f"⚠️ Can't post that video: {e}",
+                        mention_author=False,
+                        delete_after=ERROR_DELETE_AFTER,
+                    )
+                    return False
                 except Exception as e:
                     await message.reply(
                         f"⚠️ Couldn't grab that video: {_short_error(e)}",
@@ -135,8 +192,8 @@ class FacebookReels(commands.Cog):
                         path = small
                     else:
                         await message.reply(
-                            f"⚠️ Video is {os.path.getsize(path) / 1e6:.1f} MB, over this server's "
-                            f"{limit / 1e6:.0f} MB upload limit, and couldn't be shrunk enough.",
+                            f"⚠️ Video is {os.path.getsize(path) / 1024 / 1024:.1f} MB, over the "
+                            f"{limit / 1024 / 1024:.0f} MB upload limit, and couldn't be shrunk enough.",
                             mention_author=False,
                             delete_after=ERROR_DELETE_AFTER,
                         )

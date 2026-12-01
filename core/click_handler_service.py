@@ -1,9 +1,8 @@
 from typing import Dict, Optional, Tuple, Union
-from datetime import datetime
 import discord
 from discord.ui import Button, View
 from core.config_service import get_destination_channel_id, get_user_cooldown_reduction
-from core.reminder_service import ReminderService, CooldownConfig
+from core.reminder_service import ReminderService, CooldownConfig, parse_reminder_time
 
 # If True, confirmation UIs are only visible to the clicker (Discord ephemeral messages).
 # Set to False to make confirmations visible in-channel.
@@ -294,7 +293,22 @@ class ReminderActionView(View):
         self.success_item_name = success_item_name
         self.apply_cooldown_reduction = apply_cooldown_reduction
     # ====================================================================
-    
+
+
+    # ====================================================================
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        # ----------------------------------------------------------------
+        """Only the reminder's owner may Cancel/Reset it (the prompt is visible in-channel)."""
+        # ----------------------------------------------------------------
+        if interaction.user.id == self.user_id:
+            return True
+        await interaction.response.send_message(
+            "❌ That isn't your reminder. Click the panel button to manage your own.",
+            ephemeral=True
+        )
+        return False
+    # ====================================================================
+
 
     # ====================================================================
     @discord.ui.button(
@@ -424,7 +438,7 @@ async def show_reminder_exists_prompt(
     """Show prompt for user when reminder already exists"""
     # ====================================================================
     try:
-        reminder_time = datetime.fromisoformat(existing_reminder["reminder_time"])
+        reminder_time = parse_reminder_time(existing_reminder["reminder_time"])
         reminder_time_unix_str = reminder_service.format_reminder_unix_time(reminder_time, type='F')
 
         await _try_delete_last_ephemeral(interaction)

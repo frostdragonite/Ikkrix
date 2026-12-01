@@ -1,0 +1,16 @@
+# Run FrostyBot with Docker and keep its data between runs.
+#   Start:   docker compose up -d --build
+#   Logs:    docker compose logs -f
+#   Stop:    docker compose down
+# Data lives in ./data on the host (panel_config.json); it survives restarts and rebuilds.
+services:
+  frostybot:
+    build: .
+    image: frostybot
+    container_name: frostybot
+    env_file: .env
+    environment:
+      DATA_DIR: /data
+    volumes:
+      - ./data:/data
+    restart: unless-stopped

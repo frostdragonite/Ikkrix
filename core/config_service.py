@@ -6,10 +6,18 @@ so the config survives redeploys.
 """
 import json
 import os
+import shutil
+from datetime import datetime
 from typing import Optional, Dict, Any
 
 _CONFIG_DIR = os.environ.get("DATA_DIR", ".")
 CONFIG_FILE = os.path.join(_CONFIG_DIR, "panel_config.json")
+
+
+class ConfigLoadError(RuntimeError):
+    """panel_config.json exists but can't be read. Raised instead of returning an
+    empty config, so the next save can't overwrite (wipe) the real data."""
+
 
 def load_config() -> Dict[str, Any]:
     """Load the entire configuration file"""
@@ -17,10 +25,19 @@ def load_config() -> Dict[str, Any]:
         try:
             with open(CONFIG_FILE, 'r') as f:
                 config = json.load(f)
-            return config
         except (json.JSONDecodeError, IOError) as e:
-            print(f"Error loading config: {e}")
-            return {}
+            backup = f"{CONFIG_FILE}.corrupt-{datetime.now():%Y%m%d-%H%M%S}"
+            try:
+                shutil.copy2(CONFIG_FILE, backup)
+            except OSError:
+                backup = "(backup failed)"
+            print(f"Error loading config: {e}. Copy saved to {backup}")
+            raise ConfigLoadError(
+                f"panel_config.json is unreadable ({e}); fix or restore it. Copy saved to {backup}"
+            ) from e
+        if not isinstance(config, dict):
+            raise ConfigLoadError("panel_config.json does not contain a JSON object")
+        return config
     return {
         "destination_channel_id": None,
         "panels": {},
@@ -28,13 +45,18 @@ def load_config() -> Dict[str, Any]:
     }
 
 def save_config(config: Dict[str, Any]):
-    """Save the entire configuration file"""
+    """Save the entire configuration file atomically (write temp file, then replace),
+    so a crash mid-write can never leave a half-written panel_config.json."""
+    tmp_path = f"{CONFIG_FILE}.tmp"
     try:
         if _CONFIG_DIR != ".":
             os.makedirs(_CONFIG_DIR, exist_ok=True)
-        with open(CONFIG_FILE, 'w') as f:
+        with open(tmp_path, 'w') as f:
             json.dump(config, f, indent=2)
-    except IOError as e:
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp_path, CONFIG_FILE)
+    except OSError as e:
         print(f"Error saving config: {e}")
 
 def get_destination_channel_id() -> Optional[int]:

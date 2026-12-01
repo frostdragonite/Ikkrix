@@ -3,12 +3,36 @@ Core Reminder Service
 A reusable service for managing reminders with flexible time units (days, hours, minutes).
 Can be used by any panel in the bot.
 """
+import asyncio
 import json
 import os
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Dict, Optional, List
+import aiohttp
 import discord
 from discord.ext import tasks, commands
+
+
+# ========================================================================
+# Time helpers
+# ========================================================================
+def utc_now() -> datetime:
+    """Current time as a timezone-aware UTC datetime."""
+    return datetime.now(timezone.utc)
+
+
+def parse_reminder_time(value: str) -> datetime:
+    """
+    Parse a stored reminder time into an aware datetime.
+
+    New reminders are stored with a UTC offset. Older ones were stored as naive
+    local time of the machine that created them; those are read as this host's
+    local time, which is exactly how they were interpreted before.
+    """
+    dt = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    if dt.tzinfo is None:
+        dt = dt.astimezone()  # naive -> assume host local time (legacy behaviour)
+    return dt
 
 # ========================================================================
 # Cooldown Configuration - Days, Hours, Minutes
@@ -228,8 +252,8 @@ class ReminderService:
         reduced_seconds = total_seconds * (1 - cooldown_reduction_percent / 100)
         reduced_timedelta = timedelta(seconds=reduced_seconds)
         
-        reminder_time = datetime.now() + reduced_timedelta
-        
+        reminder_time = utc_now() + reduced_timedelta
+
         reminders[reminder_key] = {
             "user_id": str(user_id),
             "username": username or str(user_id),
@@ -237,7 +261,7 @@ class ReminderService:
             "reminder_item_name": reminder_item_name,
             "reminder_time": reminder_time.isoformat(),
             "channel_id": str(channel_id),
-            "created_at": datetime.now().isoformat(),
+            "created_at": utc_now().isoformat(),
             "cooldown": cooldown.to_dict(),
             "cooldown_reduction_percent": cooldown_reduction_percent
         }
@@ -276,7 +300,7 @@ class ReminderService:
         # ----------------------------------------------------------------
         """Format reminder time for display"""
         # ----------------------------------------------------------------
-        rounded_time = self._round_up_to_minute(reminder_time)
+        rounded_time = self._round_up_to_minute(reminder_time).astimezone()  # host local time for logs
         return rounded_time.strftime("%B %d, %Y at %I:%M %p")
     # ====================================================================
     
@@ -480,78 +504,11 @@ class ReminderChecker(commands.Cog):
 
         for panel_name, service in self.reminder_services.items():
             try:
-                reminders = service.load_reminders()
-                current_time = datetime.now()
-                expired_reminders = []
-                
-                for reminder_key, reminder_data in list(reminders.items()):
-                    reminder_time = datetime.fromisoformat(reminder_data["reminder_time"])
-                    
-                    if current_time >= reminder_time:
-                        expired_reminders.append((reminder_key, reminder_data))
-                
-                # Send reminders for expired ones
-                for reminder_key, reminder_data in expired_reminders:
-                    try:
-                        user_id = int(reminder_data["user_id"])
-                        channel_id = int(reminder_data["channel_id"])
-                        item_emoji = reminder_data["item_emoji"]
-                        item_name = reminder_data["reminder_item_name"]
-                        
-                        channel = self.bot.get_channel(channel_id)
-                        if channel is None:
-                            try:
-                                channel = await self.bot.fetch_channel(channel_id)
-                            except Exception:
-                                channel = None
-                        if channel:
-                            user = self.bot.get_user(user_id)
-                            guild = channel.guild if hasattr(channel, 'guild') else None
-                            
-                            # Get role emoji if available
-                            role_emoji = None
-                            if user and guild:
-                                try:
-                                    member = guild.get_member(user_id)
-                                    if member:
-                                        role_emoji = await get_user_role_emoji(member, guild)
-                                    else:
-                                        # Try fetching member if not cached
-                                        try:
-                                            member = await guild.fetch_member(user_id)
-                                            if member:
-                                                role_emoji = await get_user_role_emoji(member, guild)
-                                        except Exception:
-                                            pass
-                                except Exception:
-                                    pass
-                            
-                            role_prefix = f"{role_emoji} " if role_emoji else ""
-                            
-                            if user:
-                                await channel.send(
-                                    f"🔔 {role_prefix}{user.mention} - {item_emoji} **{item_name}** cooldown is ready!\n"
-                                    f"You can now use it again."
-                                )
-                                print(f"[{panel_name}] Reminder sent: {reminder_data.get('username', user_id)} - {item_name} ready")
-                            else:
-                                await channel.send(
-                                    f"🔔 {role_prefix}<@{user_id}> - {item_emoji} **{item_name}** cooldown is ready!\n"
-                                    f"You can now use it again."
-                                )
-                                print(f"[{panel_name}] Reminder sent (user not cached): {user_id} - {item_name} ready")
-                            del reminders[reminder_key]
-                        else:
-                            print(f"[{panel_name}] Could not get channel {channel_id} for reminder {reminder_key}; will retry next run")
-                        
-                    except Exception as e:
-                        print(f"[{panel_name}] Error sending reminder for {reminder_key}: {e}")
-                        del reminders[reminder_key]
-                
-                # Save updated reminders
-                if expired_reminders:
-                    service.save_reminders(reminders)
-                    
+                await self._process_due_reminders(
+                    panel_name,
+                    load=service.load_reminders,
+                    save=service.save_reminders,
+                )
             except Exception as e:
                 print(f"[{panel_name}] Error in reminder_check: {e}")
 
@@ -559,7 +516,112 @@ class ReminderChecker(commands.Cog):
         # started saving to the actual panel). Ensures old reminders still announce.
         await self._process_legacy_favorite_panel_reminders()
     # ====================================================================
-    
+
+
+    # ====================================================================
+    async def _process_due_reminders(self, panel_label: str, load, save):
+        # ----------------------------------------------------------------
+        """
+        Send every due reminder for one panel, then remove the ones that are done.
+
+        Removal re-loads the panel's reminders after sending and only deletes entries
+        that are unchanged, so reminders created/reset/cancelled by users while we were
+        awaiting Discord are never overwritten.
+        """
+        # ----------------------------------------------------------------
+        reminders = load()
+        if not isinstance(reminders, dict):
+            return
+
+        current_time = utc_now()
+        due = []
+        for reminder_key, reminder_data in list(reminders.items()):
+            if not isinstance(reminder_data, dict):
+                continue
+            try:
+                reminder_time = parse_reminder_time(reminder_data["reminder_time"])
+            except (KeyError, ValueError, TypeError):
+                print(f"[{panel_label}] Dropping reminder {reminder_key} with invalid time")
+                due.append((reminder_key, reminder_data, False))
+                continue
+            if current_time >= reminder_time:
+                due.append((reminder_key, reminder_data, True))
+
+        done = {}
+        for reminder_key, reminder_data, valid in due:
+            if not valid or await self._send_reminder(panel_label, reminder_key, reminder_data):
+                done[reminder_key] = reminder_data
+
+        if done:
+            fresh = load()
+            changed = False
+            for reminder_key, original in done.items():
+                if fresh.get(reminder_key) == original:
+                    del fresh[reminder_key]
+                    changed = True
+            if changed:
+                save(fresh)
+    # ====================================================================
+
+
+    # ====================================================================
+    async def _send_reminder(self, panel_label: str, reminder_key: str, reminder_data: dict) -> bool:
+        # ----------------------------------------------------------------
+        """Send one reminder. Returns True if it is finished (sent, or can never be
+        sent) and should be removed; False to keep it and retry next run."""
+        # ----------------------------------------------------------------
+        try:
+            user_id = int(reminder_data["user_id"])
+            channel_id = int(reminder_data["channel_id"])
+        except (KeyError, ValueError, TypeError):
+            print(f"[{panel_label}] Dropping malformed reminder {reminder_key}")
+            return True
+        item_emoji = reminder_data.get("item_emoji", "")
+        item_name = reminder_data.get("reminder_item_name", "?")
+
+        try:
+            channel = self.bot.get_channel(channel_id)
+            if channel is None:
+                try:
+                    channel = await self.bot.fetch_channel(channel_id)
+                except Exception:
+                    channel = None
+            if channel is None:
+                print(f"[{panel_label}] Could not get channel {channel_id} for reminder {reminder_key}; will retry next run")
+                return False
+
+            # Get role emoji if available
+            role_emoji = None
+            guild = getattr(channel, "guild", None)
+            if guild:
+                try:
+                    member = guild.get_member(user_id) or await guild.fetch_member(user_id)
+                    if member:
+                        role_emoji = await get_user_role_emoji(member, guild)
+                except Exception:
+                    pass
+            role_prefix = f"{role_emoji} " if role_emoji else ""
+
+            await channel.send(
+                f"🔔 {role_prefix}<@{user_id}> - {item_emoji} **{item_name}** cooldown is ready!\n"
+                f"You can now use it again."
+            )
+            print(f"[{panel_label}] Reminder sent: {reminder_data.get('username', user_id)} - {item_name} ready")
+            return True
+
+        except (discord.Forbidden, discord.NotFound) as e:
+            # Permanent: bot can't post there / channel gone. Retrying won't help.
+            print(f"[{panel_label}] Dropping reminder {reminder_key}, cannot send: {e}")
+            return True
+        except (discord.HTTPException, aiohttp.ClientError, asyncio.TimeoutError, OSError) as e:
+            # Transient: Discord outage, rate limit, network blip. Keep and retry.
+            print(f"[{panel_label}] Temporary error sending reminder {reminder_key}, will retry: {e}")
+            return False
+        except Exception as e:
+            print(f"[{panel_label}] Error sending reminder for {reminder_key}: {e}")
+            return True
+    # ====================================================================
+
 
     # ====================================================================
     async def _process_legacy_favorite_panel_reminders(self):
@@ -576,81 +638,11 @@ class ReminderChecker(commands.Cog):
 
         try:
             from core.config_service import get_reminders, save_reminders
-            reminders = get_reminders(LEGACY_PANEL)
-            if not isinstance(reminders, dict):
-                return
-
-            current_time = datetime.now()
-            expired_reminders = []
-            for reminder_key, reminder_data in list(reminders.items()):
-                if not isinstance(reminder_data, dict):
-                    continue
-                try:
-                    reminder_time = datetime.fromisoformat(reminder_data["reminder_time"])
-                    if current_time >= reminder_time:
-                        expired_reminders.append((reminder_key, reminder_data))
-                except (ValueError, KeyError):
-                    continue
-
-            for reminder_key, reminder_data in expired_reminders:
-                try:
-                    user_id = int(reminder_data["user_id"])
-                    channel_id = int(reminder_data["channel_id"])
-                    item_emoji = reminder_data.get("item_emoji", "")
-                    item_name = reminder_data.get("reminder_item_name", "?")
-                    channel = self.bot.get_channel(channel_id)
-                    if channel is None:
-                        try:
-                            channel = await self.bot.fetch_channel(channel_id)
-                        except Exception:
-                            channel = None
-                    if channel:
-                        user = self.bot.get_user(user_id)
-                        guild = channel.guild if hasattr(channel, 'guild') else None
-                        
-                        # Get role emoji if available
-                        role_emoji = None
-                        if user and guild:
-                            try:
-                                member = guild.get_member(user_id)
-                                if member:
-                                    role_emoji = await get_user_role_emoji(member, guild)
-                                else:
-                                    # Try fetching member if not cached
-                                    try:
-                                        member = await guild.fetch_member(user_id)
-                                        if member:
-                                            role_emoji = await get_user_role_emoji(member, guild)
-                                    except Exception:
-                                        pass
-                            except Exception:
-                                pass
-                        
-                        role_prefix = f"{role_emoji} " if role_emoji else ""
-                        
-                        if user:
-                            await channel.send(
-                                f"🔔 {role_prefix}{user.mention} - {item_emoji} **{item_name}** cooldown is ready!\n"
-                                f"You can now use it again."
-                            )
-                        else:
-                            await channel.send(
-                                f"🔔 {role_prefix}<@{user_id}> - {item_emoji} **{item_name}** cooldown is ready!\n"
-                                f"You can now use it again."
-                            )
-                        print(f"[{LEGACY_PANEL}] Legacy reminder sent: {reminder_data.get('username', user_id)} - {item_name} ready")
-                        del reminders[reminder_key]
-                    else:
-                        print(f"[{LEGACY_PANEL}] Could not get channel {channel_id} for legacy reminder {reminder_key}; will retry")
-                except Exception as e:
-                    print(f"[{LEGACY_PANEL}] Error sending legacy reminder for {reminder_key}: {e}")
-                    try:
-                        del reminders[reminder_key]
-                    except KeyError:
-                        pass
-
-            if expired_reminders:
-                save_reminders(LEGACY_PANEL, reminders)
+            await self._process_due_reminders(
+                LEGACY_PANEL,
+                load=lambda: get_reminders(LEGACY_PANEL),
+                save=lambda reminders: save_reminders(LEGACY_PANEL, reminders),
+            )
         except Exception as e:
             print(f"[{LEGACY_PANEL}] Error in legacy reminder check: {e}")
 

@@ -1,12 +1,11 @@
 """
 Admin slash commands (e.g. dump panel config for backup) and user commands (e.g. my reminders).
 """
-from datetime import datetime
-
 import discord
 from discord.ext import commands
 
 from core.config_service import CONFIG_FILE, load_config, set_destination_channel_id
+from core.reminder_service import parse_reminder_time
 
 # Friendly names for embed field titles
 PANEL_DISPLAY_NAMES = {
@@ -101,7 +100,7 @@ class AdminCommands(commands.Cog):
                     reminder_time = data.get("reminder_time")
                     if not reminder_time:
                         continue
-                    dt = datetime.fromisoformat(reminder_time.replace("Z", "+00:00"))
+                    dt = parse_reminder_time(reminder_time)
                     unix_ts = int(dt.timestamp())
                     emoji = data.get("item_emoji", "")
                     item_name = data.get("reminder_item_name", "?")

@@ -23,7 +23,13 @@ Config is stored in `panel_config.json`. On many hosts, redeploy = fresh filesys
 
 **First deploy:** The file won’t exist yet. Set up your panels as usual (e.g. slash commands); the bot will create `/data/panel_config.json` when it first saves.
 
-**Existing config:** If you already have a `panel_config.json` in the repo, the first run will use it from the project directory until the first save; after that, everything uses `/data/panel_config.json`. To start with your current data on the server, you can copy the file into the volume once (e.g. via a one-off command or by pasting content into a file in `/data`), or just reconfigure panels after the first deploy.
+**Existing config:** When `DATA_DIR` is set, the bot only ever reads `DATA_DIR/panel_config.json` — the `panel_config.json` in the repo is ignored. If that file doesn't exist yet, the bot starts with an empty config. To start with your current data on the server, copy the file into the volume once (e.g. via a one-off command or by pasting content into a file in `/data`), or just reconfigure panels after the first deploy.
+
+**Corrupted config:** Saves are atomic (written to `panel_config.json.tmp`, then swapped in), so a crash mid-save can't leave a broken file. If the file is ever unreadable anyway, the bot refuses to use it instead of overwriting it, and saves a copy as `panel_config.json.corrupt-<timestamp>` next to it. Fix or restore the file and restart.
+
+## Local Docker / own server
+
+`docker compose up -d --build` runs the bot with `./data` mounted as `/data` (`DATA_DIR=/data`), so data persists between runs. See `docker-compose.yml`.
 
 ---
 

@@ -98,6 +98,7 @@ class MainPanel(commands.Cog):
 
         # Send all panels in order
         total = len(PANEL_ORDER)
+        successful = 0
         for index, panel_config in enumerate(PANEL_ORDER):
             try:
                 # Dynamically import the view class
@@ -118,6 +119,7 @@ class MainPanel(commands.Cog):
                     print(f"Warning: failed to save panel message for {panel_config['module']}: {e}")
 
                 print(f"Panel '{panel_config['module']}' set up in #{interaction.channel.name}")
+                successful += 1
 
                 # Add a visual separator between panels (except after the last one)
                 if index < total - 1:
@@ -132,7 +134,8 @@ class MainPanel(commands.Cog):
         
         # Send completion message
         await interaction.followup.send(
-            f"✅ All {len(PANEL_ORDER)} panels have been set up successfully!",
+            f"✅ All {total} panels have been set up successfully!" if successful == total
+            else f"⚠️ {successful}/{total} panel(s) were set up; see the errors above.",
             ephemeral=True
         )
         
