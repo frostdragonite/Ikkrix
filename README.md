@@ -3,7 +3,7 @@
 A Discord bot with two jobs:
 
 - **🐝 Bee Swarm Simulator reminders**: button panels that ping you when planters, bosses, stations and timers are ready again.
-- **🎬 Video re-uploader**: post a Facebook, TikTok, X or Reddit video link and the bot re-uploads the video with an info card.
+- **🎬 Video re-uploader**: `/reel` re-posts a Facebook, TikTok, X or Reddit video with an info card.
 
 Type **`/help`** in Discord any time to see the commands you can use.
 
@@ -37,7 +37,7 @@ Type **`/help`** in Discord any time to see the commands you can use.
 
 ## 🎬 Video re-uploader
 
-**Automatic:** post a supported link in any channel the bot can see. The bot replies with the video file and an info card, and hides the original link preview.
+Use **`/reel link:`** and the bot posts the video file with an info card. The bot does **not** read chat for links, so nothing gets re-posted unless someone asks for it with `/reel`.
 
 | Platform | Links it recognises | Stats shown |
 |---|---|---|
@@ -46,13 +46,12 @@ Type **`/help`** in Discord any time to see the commands you can use.
 | X / Twitter | `x.com/…/status/…`, `twitter.com/…/status/…` | Views · Likes · Reposts · Replies |
 | Reddit | `reddit.com/r/…/comments/…`, `reddit.com/r/…/s/…`, `redd.it/…`, `v.redd.it/…` | Upvotes · Comments |
 
-**Info card:** uploader and length · link to the original post · caption · stats (missing ones are hidden) · post time (in each viewer's timezone).
+**Info card:** uploader and length (click to open the original post) · caption · stats in short form like 1.3M (missing ones are hidden) · site logo and post time (in each viewer's timezone). Add `video_only: True` to skip the card.
 
 **Limits**
 - Videos up to **5 minutes**. Live streams are refused.
 - Uploads up to the server's limit: **10 MB**, or **50 MB** on servers boosted enough to allow it. Bigger videos are shrunk with ffmpeg when possible.
-- Up to 3 links per message.
-- X and Reddit posts without a video are ignored silently, so normal tweets don't trigger an error.
+- One link per `/reel`.
 
 **Not supported:** YouTube, Instagram and Threads. YouTube and Instagram often block downloads from servers or need a login, and the downloader has no Threads support yet.
 
@@ -85,7 +84,7 @@ An admin posts the panels with `/set-panel`. Then anyone can click:
 ### Discord setup (Developer Portal)
 
 1. **Bot** page: enable **Message Content Intent** and **Server Members Intent**.
-2. Invite the bot with the `bot` and `applications.commands` scopes and these permissions: *Send Messages*, *Embed Links*, *Attach Files*, *Read Message History*. *Manage Messages* is optional; it lets the bot hide link previews.
+2. Invite the bot with the `bot` and `applications.commands` scopes and these permissions: *Send Messages*, *Embed Links*, *Attach Files*, *Read Message History*.
 
 #### User install
 To use `/reel` and `/help` in servers that **don't** have the bot, or in DMs:

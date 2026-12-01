@@ -1,15 +1,15 @@
 """
 Video re-uploader for Facebook, TikTok, X (Twitter) and Reddit.
 
-When someone posts a supported video link, the bot downloads the video with
-yt-dlp and uploads it as a reply with an info embed, then hides the original
-link embed. /reel does the same on demand (also usable as a user-installed app).
+Only on request: /reel link: downloads the video with yt-dlp and posts it with an
+info embed (also usable as a user-installed app). The bot does NOT read chat
+messages for links, so nothing gets re-posted unless someone asks for it.
 
 Requirements: yt-dlp (pip) and ffmpeg (system) for merging HD audio+video and
 for shrinking videos that are over the server's upload limit.
 
-Limits: videos up to 5 minutes; uploads up to the server's limit (10 MB, or 50 MB
-on boosted servers — read from guild.filesize_limit, capped at 50 MB).
+Limits: videos up to 5 minutes; uploads up to the limit Discord gives the
+interaction (10 MB, or 50 MB on boosted servers), capped at 50 MB.
 
 Optional env vars:
     PROXY_URL   e.g. http://user:pass@host:port  (use if a site blocks the host IP)
@@ -26,20 +26,17 @@ import yt_dlp
 from discord import app_commands
 from discord.ext import commands
 
-from core.usage_log import describe_place, describe_user, log
+from core.usage_log import describe_user, log
+
 
 class Platform:
-    def __init__(self, name: str, domain: str, color: int, pattern: str, stats: list,
-                 may_have_no_video: bool = False):
+    def __init__(self, name: str, domain: str, color: int, pattern: str, stats: list):
         self.name = name
         self.domain = domain
         self.color = color
         # (label shown in the embed, yt-dlp info field) in display order
         self.stats = stats
         self.regex = re.compile(pattern, re.IGNORECASE)
-        # X / Reddit links are often text or image posts. When such a link is posted in
-        # chat, a failed lookup is ignored silently instead of replying with an error.
-        self.may_have_no_video = may_have_no_video
 
     @property
     def icon_url(self) -> str:
@@ -69,14 +66,12 @@ PLATFORMS = [
         stats=[("Views", "view_count"), ("Likes", "like_count"),
                ("Reposts", "repost_count"), ("Replies", "comment_count")],
         pattern=r"https?://(?:(?:www|mobile)\.)?(?:x|twitter)\.com/\w+/status/\d+[^\s<>]*",
-        may_have_no_video=True,
     ),
     Platform(
         "Reddit", "reddit.com", 0xFF4500,
         stats=[("Upvotes", "like_count"), ("Comments", "comment_count")],
         pattern=r"https?://(?:(?:www|old|new|m|np)\.)?reddit\.com/r/\w+/(?:comments/\w+|s/\w+)[^\s<>]*"
         r"|https?://(?:v\.)?redd\.it/\w+[^\s<>]*",
-        may_have_no_video=True,
     ),
 ]
 
@@ -94,14 +89,13 @@ def find_links(text: str) -> list[tuple[str, "Platform"]]:
             links.append((url, platform))
     return links
 
-MAX_LINKS_PER_MESSAGE = 3
 ERROR_DELETE_AFTER = 20  # seconds
 AUDIO_KBPS = 96
 MIN_VIDEO_KBPS = 150  # below this the result is too ugly to bother
 
 MAX_DURATION_SECONDS = 5 * 60
-# Uploads are capped at 10 MB, or 50 MB on servers whose boost level allows it
-# (Discord reports the per-server limit via guild.filesize_limit).
+# Uploads are capped at 10 MB, or 50 MB where the server's boost level allows it
+# (Discord reports the limit on each interaction).
 MAX_UPLOAD_BYTES = 50 * 1024 * 1024
 DM_UPLOAD_BYTES = 10 * 1024 * 1024
 # Safety cap on the raw download before shrinking (a 5-min HD video is well under this).
@@ -112,16 +106,6 @@ TRAILING_PUNCTUATION = ").,!?;:'\"|*_~]}"
 
 class VideoRejected(Exception):
     """The video can't be posted (too long, live, ...). Message is shown to the user."""
-
-    def __init__(self, message: str, no_video: bool = False):
-        super().__init__(message)
-        self.no_video = no_video  # the link simply has no video (text/image post)
-
-
-def upload_limit(guild) -> int:
-    if guild is None:
-        return DM_UPLOAD_BYTES
-    return min(guild.filesize_limit, MAX_UPLOAD_BYTES)
 
 
 def _clean_post_url(url: str) -> str:
@@ -156,14 +140,14 @@ def _download(url: str, outdir: str, max_bytes: int) -> dict:
         if info.get("entries") is not None:  # playlist-style result: take the first video
             entries = [e for e in info["entries"] if e]
             if not entries:
-                raise VideoRejected("no video found at that link.", no_video=True)
+                raise VideoRejected("no video found at that link.")
             info = entries[0]
 
         if info.get("is_live") or info.get("live_status") == "is_live":
             raise VideoRejected("it's a live stream.")
         duration = info.get("duration")
         if not duration:
-            raise VideoRejected("couldn't tell how long the video is.", no_video=True)
+            raise VideoRejected("couldn't tell how long the video is.")
         if duration > MAX_DURATION_SECONDS:
             raise VideoRejected(
                 f"it's {int(duration // 60)}:{int(duration % 60):02d} long "
@@ -344,10 +328,6 @@ def _short_error(e: Exception) -> str:
 class PostError(Exception):
     """Something the user should be told (already worded for them)."""
 
-    def __init__(self, message: str, no_video: bool = False):
-        super().__init__(message)
-        self.no_video = no_video  # lookup failed / link has no video
-
 
 class VideoLinks(commands.Cog):
     def __init__(self, bot: commands.Bot):
@@ -361,9 +341,9 @@ class VideoLinks(commands.Cog):
         try:
             info = await asyncio.to_thread(_download, url, tmp, limit)
         except VideoRejected as e:
-            raise PostError(f"Can't post that video: {e}", no_video=e.no_video) from e
+            raise PostError(f"Can't post that video: {e}") from e
         except Exception as e:
-            raise PostError(f"Couldn't grab that video: {_short_error(e)}", no_video=True) from e
+            raise PostError(f"Couldn't grab that video: {_short_error(e)}") from e
 
         path = info["filepath"]
         if os.path.getsize(path) > limit:
@@ -375,60 +355,6 @@ class VideoLinks(commands.Cog):
                 )
             path = small
         return info, path
-
-    # ------------------------------------------------------------------
-    # Automatic: links posted in servers that have the bot
-    # ------------------------------------------------------------------
-    @commands.Cog.listener()
-    async def on_message(self, message: discord.Message):
-        if message.author.bot:
-            return
-        links = find_links(message.content)
-        if not links:
-            return
-
-        uploaded_any = False
-        for url, platform in links[:MAX_LINKS_PER_MESSAGE]:
-            if await self._handle_url(message, url, platform):
-                uploaded_any = True
-
-        if uploaded_any:
-            try:
-                await message.edit(suppress=True)  # needs Manage Messages for others' messages
-            except discord.HTTPException:
-                pass
-
-    async def _handle_url(self, message: discord.Message, url: str, platform: Platform) -> bool:
-        limit = upload_limit(message.guild)
-        who = f"by {describe_user(message.author)} | in {describe_place(message.guild, message.guild.id if message.guild else None, message.channel)}"
-        async with self._sem, message.channel.typing():
-            with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
-                try:
-                    info, path = await self._prepare(url, tmp, limit)
-                    video = discord.File(path, filename="video.mp4")
-                    try:
-                        await message.reply(embed=build_embed(info, platform), file=video, mention_author=False)
-                    finally:
-                        video.close()  # release the file so the temp folder can be deleted (Windows)
-                    log.info("video %s %s -> posted %s | %s", platform.name, url, _mb(path), who)
-                except PostError as e:
-                    # X/Reddit links are often text/image posts: stay quiet rather than
-                    # reply "no video" to every tweet someone shares.
-                    if e.no_video and platform.may_have_no_video:
-                        log.info("video %s %s -> ignored (no video) | %s", platform.name, url, who)
-                    else:
-                        log.info("video %s %s -> failed: %s | %s", platform.name, url, e, who)
-                        await message.reply(f"⚠️ {e}", mention_author=False, delete_after=ERROR_DELETE_AFTER)
-                    return False
-                except discord.HTTPException as e:
-                    log.warning("video %s %s -> upload failed: %s | %s", platform.name, url, e, who)
-                    await message.reply(
-                        f"⚠️ Upload failed: {e.text or e}",
-                        mention_author=False,
-                        delete_after=ERROR_DELETE_AFTER,
-                    )
-                    return False
-        return True
 
     # ------------------------------------------------------------------
     # /reel: works in servers with the bot, and anywhere else when a user

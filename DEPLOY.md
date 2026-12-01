@@ -41,10 +41,10 @@ For multiple instances or more structure, you can later move config to a databas
 
 ## Video downloader (`features/video_links.py`)
 
-Re-uploads Facebook, TikTok, X (Twitter) and Reddit videos (max 5 minutes, 10 MB / 50 MB on boosted servers) with an info embed. Works automatically when a link is posted in a server that has the bot, or on demand with `/reel link:` (also usable as a user-installed app — enable *User Install* under Installation in the Developer Portal). X/Reddit links without a video are ignored silently.
+Re-uploads Facebook, TikTok, X (Twitter) and Reddit videos (max 5 minutes, 10 MB / 50 MB on boosted servers) with an info embed. Only on request with `/reel link:` (the bot doesn't read chat for links). Also usable as a user-installed app: enable *User Install* under Installation in the Developer Portal and add it with an OAuth2 URL Generator link (*User Install*, scope `applications.commands`).
 
 - The repo now has a `Dockerfile`, so Railway builds from it (this is what installs **ffmpeg**). Env vars and the `/data` volume work exactly as before.
 - Downloaded videos go to a temp folder and are deleted after upload — they never touch the volume.
-- Bot permissions needed in the channel: *Send Messages*, *Attach Files*, *Read Message History*; *Manage Messages* is optional (lets the bot hide the original link preview).
+- Bot permissions needed in the channel: *Send Messages*, *Embed Links*, *Attach Files*.
 - If Facebook starts blocking Railway's IP (errors like "login required" / "rate limit"), set `PROXY_URL=http://user:pass@host:port` to a residential proxy.
 - If downloads break after a Facebook change, just redeploy — the build installs the newest yt-dlp.

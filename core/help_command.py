@@ -13,8 +13,7 @@ from discord.ext import commands
 HELP_SECTIONS = [
     (
         "🎬 Videos",
-        "Post a **Facebook, TikTok, X or Reddit** video link in chat and I'll re-upload the video "
-        "with its info (max 5 minutes)",
+        "Re-post a **Facebook, TikTok, X or Reddit** video with its info (max 5 minutes)",
         ["reel"],
         False,
     ),
@@ -67,9 +66,6 @@ class HelpCommand(commands.Cog):
                 continue
             if admin_only and not is_admin:
                 continue
-            if not in_bot_server and "reel" in names:
-                # The bot can't see messages here, so only the command works
-                intro = "Re-post a **Facebook, TikTok, X or Reddit** video (max 5 minutes) with:"
             usable = [n for n in names if in_bot_server or n in WORKS_EVERYWHERE]
             lines = [line for n in usable if (line := self._line(n, commands_by_name))]
             embed.add_field(name=title, value="\n".join([intro, *lines])[:1024], inline=False)
