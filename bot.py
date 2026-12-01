@@ -18,6 +18,8 @@ class MyBot(commands.Bot):
         reminder_checker = get_reminder_checker(self)
         await self.add_cog(reminder_checker)
         await self.load_extension("core.admin_commands")
+        await self.load_extension("core.usage_log")  # logs who uses which slash command
+        await self.load_extension("core.help_command")  # /help
 
         # Load BSS panels and other features (each .py file is one extension)
         base_dir = os.path.dirname(os.path.abspath(__file__))
@@ -26,7 +28,9 @@ class MyBot(commands.Bot):
                 if file.endswith(".py") and not file.startswith("__"):
                     await self.load_extension(f"{package}.{file[:-3]}")
 
-        await self.tree.sync()
+        synced = await self.tree.sync()
+        # name -> clickable "</name:id>" mention, used by /help
+        self.command_mentions = {cmd.name: cmd.mention for cmd in synced}
 
     async def on_ready(self):
         print(f'Logged in as {self.user} (ID: {self.user.id})')

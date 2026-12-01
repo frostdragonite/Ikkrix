@@ -26,6 +26,8 @@ import yt_dlp
 from discord import app_commands
 from discord.ext import commands
 
+from core.usage_log import describe_place, describe_user, log
+
 class Platform:
     def __init__(self, name: str, color: int, pattern: str, stats: list,
                  may_have_no_video: bool = False):
@@ -302,6 +304,13 @@ async def _shrink(src: str, dst: str, duration: float, max_bytes: int) -> bool:
     return proc.returncode == 0 and os.path.exists(dst) and os.path.getsize(dst) <= max_bytes
 
 
+def _mb(path: str) -> str:
+    try:
+        return f"({os.path.getsize(path) / 1024 / 1024:.1f} MB)"
+    except OSError:
+        return ""
+
+
 def _short_error(e: Exception) -> str:
     msg = str(e).replace("ERROR: ", "").strip()
     return (msg[:180] + "…") if len(msg) > 180 else (msg or type(e).__name__)
@@ -366,6 +375,7 @@ class VideoLinks(commands.Cog):
 
     async def _handle_url(self, message: discord.Message, url: str, platform: Platform) -> bool:
         limit = upload_limit(message.guild)
+        who = f"by {describe_user(message.author)} | in {describe_place(message.guild, message.guild.id if message.guild else None, message.channel)}"
         async with self._sem, message.channel.typing():
             with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
                 try:
@@ -375,13 +385,18 @@ class VideoLinks(commands.Cog):
                         await message.reply(embed=build_embed(info, platform), file=video, mention_author=False)
                     finally:
                         video.close()  # release the file so the temp folder can be deleted (Windows)
+                    log.info("video %s %s -> posted %s | %s", platform.name, url, _mb(path), who)
                 except PostError as e:
                     # X/Reddit links are often text/image posts: stay quiet rather than
                     # reply "no video" to every tweet someone shares.
-                    if not (e.no_video and platform.may_have_no_video):
+                    if e.no_video and platform.may_have_no_video:
+                        log.info("video %s %s -> ignored (no video) | %s", platform.name, url, who)
+                    else:
+                        log.info("video %s %s -> failed: %s | %s", platform.name, url, e, who)
                         await message.reply(f"⚠️ {e}", mention_author=False, delete_after=ERROR_DELETE_AFTER)
                     return False
                 except discord.HTTPException as e:
+                    log.warning("video %s %s -> upload failed: %s | %s", platform.name, url, e, who)
                     await message.reply(
                         f"⚠️ Upload failed: {e.text or e}",
                         mention_author=False,
@@ -419,11 +434,15 @@ class VideoLinks(commands.Cog):
                         await interaction.followup.send(embed=build_embed(info, platform), file=video)
                     finally:
                         video.close()  # release the file so the temp folder can be deleted (Windows)
+                    log.info("/reel %s %s -> posted %s | by %s", platform.name, url, _mb(path),
+                             describe_user(interaction.user))
                     return
                 except PostError as e:
                     error = f"⚠️ {e}"
                 except discord.HTTPException as e:
                     error = f"⚠️ Upload failed: {e.text or e}"
+        log.info("/reel %s %s -> failed: %s | by %s", platform.name, url, error.lstrip("⚠️ "),
+                 describe_user(interaction.user))
 
         # Replace the "thinking…" message with the error, then clean it up.
         try:
