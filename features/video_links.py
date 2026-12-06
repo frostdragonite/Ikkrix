@@ -12,7 +12,10 @@ Limits: videos up to 5 minutes; uploads up to the limit Discord gives the
 interaction (10 MB, or 50 MB on boosted servers), capped at 50 MB.
 
 Optional env vars:
-    PROXY_URL   e.g. http://user:pass@host:port  (use if a site blocks the host IP)
+    PROXY_URL     e.g. http://user:pass@host:port  (use if a site blocks the host IP)
+    COOKIES_TXT   contents of a Netscape cookies.txt (e.g. a Reddit login; Reddit
+                  now refuses all anonymous video downloads). Alternatively put the
+                  file at $DATA_DIR/cookies.txt, or point COOKIES_FILE at it.
 """
 import asyncio
 import os
@@ -108,6 +111,84 @@ class VideoRejected(Exception):
     """The video can't be posted (too long, live, ...). Message is shown to the user."""
 
 
+def _cookie_source_file() -> str:
+    return os.environ.get("COOKIES_FILE") or os.path.join(os.environ.get("DATA_DIR", "."), "cookies.txt")
+
+
+def _cookie_copy(outdir: str) -> str | None:
+    """
+    Optional login cookies for sites that need them (Reddit). Taken from the COOKIES_TXT
+    env var, or else from the cookies file. yt-dlp rewrites its cookie file after each
+    run, so it gets a throwaway copy inside the download's temp folder; the original is
+    never modified, and the copy is deleted with the folder.
+    """
+    parts = []
+    text = os.environ.get("COOKIES_TXT")
+    if text:
+        parts.append(text.replace("\\n", "\n") if "\n" not in text else text)
+    src = _cookie_source_file()
+    if os.path.isfile(src):
+        # The file goes last so cookies set with /set-cookies win over the env var.
+        with open(src, encoding="utf-8") as f:
+            parts.append(f.read())
+    if not parts:
+        return None
+    body = "\n".join(line for part in parts for line in part.splitlines()
+                     if line.strip() and not line.startswith("# Netscape"))
+    dest = os.path.join(outdir, "cookies.txt")
+    with open(dest, "w", encoding="utf-8") as f:
+        f.write("# Netscape HTTP Cookie File\n" + body + "\n")
+    return dest
+
+
+def has_cookies() -> bool:
+    return bool(os.environ.get("COOKIES_TXT")) or os.path.isfile(_cookie_source_file())
+
+
+# --- /set-cookies: store just the Reddit login cookie, no file needed --------------
+REDDIT_COOKIE = "reddit_session"
+COOKIE_DAYS = 180  # how long the stored cookie line claims to be valid (Reddit decides really)
+
+
+def _is_reddit_session_line(line: str) -> bool:
+    fields = line.split("\t")
+    return len(fields) == 7 and fields[0].lstrip(".").endswith("reddit.com") and fields[5] == REDDIT_COOKIE
+
+
+def set_reddit_session(value: str | None) -> None:
+    """Replace (or with None, remove) the reddit_session cookie in the cookies file,
+    keeping any other cookies in it. Written atomically."""
+    path = _cookie_source_file()
+    lines = []
+    if os.path.isfile(path):
+        with open(path, encoding="utf-8") as f:
+            lines = [l.rstrip("\n") for l in f
+                     if l.strip() and not l.startswith("# Netscape") and not _is_reddit_session_line(l.rstrip("\n"))]
+    if value:
+        expires = int(datetime.now(timezone.utc).timestamp()) + COOKIE_DAYS * 86400
+        lines.append("\t".join([".reddit.com", "TRUE", "/", "TRUE", str(expires), REDDIT_COOKIE, value]))
+    if not lines:
+        if os.path.isfile(path):
+            os.remove(path)
+        return
+    os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        f.write("# Netscape HTTP Cookie File\n" + "\n".join(lines) + "\n")
+    os.replace(tmp, path)
+
+
+def reddit_session_updated() -> float | None:
+    """Unix time the stored Reddit cookie was last set, or None if there isn't one."""
+    path = _cookie_source_file()
+    if not os.path.isfile(path):
+        return None
+    with open(path, encoding="utf-8") as f:
+        if any(_is_reddit_session_line(l.rstrip("\n")) for l in f):
+            return os.path.getmtime(path)
+    return None
+
+
 def _clean_post_url(url: str) -> str:
     """yt-dlp often reports Facebook posts as m.facebook.com/...&_rdr; link the desktop page instead."""
     url = re.sub(r"^https?://(?:m|mbasic|web)\.facebook\.com/", "https://www.facebook.com/", url)
@@ -133,6 +214,9 @@ def _download(url: str, outdir: str, max_bytes: int) -> dict:
     proxy = os.environ.get("PROXY_URL")
     if proxy:
         opts["proxy"] = proxy
+    cookies = _cookie_copy(outdir)
+    if cookies:
+        opts["cookiefile"] = cookies
 
     with yt_dlp.YoutubeDL(opts) as ydl:
         # Look first, download second, so long videos are rejected before any bytes are fetched.
@@ -343,6 +427,11 @@ class VideoLinks(commands.Cog):
         except VideoRejected as e:
             raise PostError(f"Can't post that video: {e}") from e
         except Exception as e:
+            if "authentication is required" in str(e) or "login" in str(e).lower():
+                hint = ("the bot's saved login doesn't work for it anymore (cookies expired?)"
+                        if has_cookies() else
+                        "the site needs a logged-in account, and the bot has no login cookies set up")
+                raise PostError(f"Couldn't grab that video: {hint}.") from e
             raise PostError(f"Couldn't grab that video: {_short_error(e)}") from e
 
         path = info["filepath"]
@@ -407,6 +496,58 @@ class VideoLinks(commands.Cog):
             await msg.delete(delay=ERROR_DELETE_AFTER)
         except discord.HTTPException:
             pass
+
+    # ------------------------------------------------------------------
+    # /set-cookies: bot owner only. Paste the reddit_session cookie value
+    # so /reel can download Reddit videos. The value is never echoed or logged.
+    # ------------------------------------------------------------------
+    @app_commands.command(name="set-cookies", description="(Bot owner) Set the Reddit login used by /reel")
+    @app_commands.describe(
+        reddit_session="Your reddit_session cookie value. Leave empty to see status, or type 'clear' to remove it",
+    )
+    @app_commands.default_permissions(administrator=True)  # hidden from regular members in servers
+    @app_commands.allowed_installs(guilds=True, users=True)
+    @app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
+    async def set_cookies(self, interaction: discord.Interaction, reddit_session: str | None = None):
+        if not await self.bot.is_owner(interaction.user):
+            await interaction.response.send_message("❌ Only the bot owner can use this.", ephemeral=True)
+            log.warning("/set-cookies refused | by %s", describe_user(interaction.user))
+            return
+
+        if reddit_session is None:
+            updated = reddit_session_updated()
+            status = (f"✅ Reddit login is set (updated <t:{int(updated)}:R>)." if updated
+                      else "❌ No Reddit login set, so Reddit links won't work.")
+            if os.environ.get("COOKIES_TXT"):
+                status += "\nℹ️ The `COOKIES_TXT` variable is also set; a cookie set here takes priority."
+            await interaction.response.send_message(status, ephemeral=True)
+            return
+
+        value = reddit_session.strip()
+        if value.lower() == "clear":
+            set_reddit_session(None)
+            log.info("/set-cookies -> Reddit login cleared | by %s", describe_user(interaction.user))
+            await interaction.response.send_message("🗑️ Reddit login removed.", ephemeral=True)
+            return
+
+        if value.startswith(f"{REDDIT_COOKIE}="):  # pasted as name=value
+            value = value[len(REDDIT_COOKIE) + 1:]
+        value = value.split(";")[0].strip()
+        if len(value) < 20 or any(c in value for c in "\t\n "):
+            await interaction.response.send_message(
+                "❌ That doesn't look like a `reddit_session` cookie value. Copy the **Value** column of the "
+                "`reddit_session` cookie for reddit.com from your browser's dev tools.",
+                ephemeral=True,
+            )
+            return
+
+        set_reddit_session(value)
+        log.info("/set-cookies -> Reddit login updated | by %s", describe_user(interaction.user))
+        await interaction.response.send_message(
+            "✅ Reddit login saved. Try a Reddit link with /reel.\n"
+            "-# It's stored on the bot's server only and never shown or logged.",
+            ephemeral=True,
+        )
 
 
 async def setup(bot: commands.Bot):

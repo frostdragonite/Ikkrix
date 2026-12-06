@@ -220,3 +220,7 @@ data/
 # Config temp/backup files
 panel_config.json.tmp
 panel_config.json.corrupt-*
+
+# Login cookies for video downloads (secret!)
+cookies.txt
+*cookies*.txt

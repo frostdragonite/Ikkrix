@@ -33,6 +33,8 @@ HELP_SECTIONS = [
 ]
 # Commands that work even where the bot isn't in the server (user-installed app) / in DMs
 WORKS_EVERYWHERE = {"reel", "help"}
+# Bot-owner tools, never listed in /help
+HIDDEN = {"set-cookies"}
 
 
 class HelpCommand(commands.Cog):
@@ -72,7 +74,7 @@ class HelpCommand(commands.Cog):
 
         extra = [
             line for name in sorted(commands_by_name)
-            if name not in listed and name != "help"
+            if name not in listed and name != "help" and name not in HIDDEN
             and (in_bot_server or name in WORKS_EVERYWHERE)
             and (line := self._line(name, commands_by_name))
         ]

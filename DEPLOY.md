@@ -48,3 +48,4 @@ Re-uploads Facebook, TikTok, X (Twitter) and Reddit videos (max 5 minutes, 10 MB
 - Bot permissions needed in the channel: *Send Messages*, *Embed Links*, *Attach Files*.
 - If Facebook starts blocking Railway's IP (errors like "login required" / "rate limit"), set `PROXY_URL=http://user:pass@host:port` to a residential proxy.
 - If downloads break after a Facebook change, just redeploy — the build installs the newest yt-dlp.
+- **Reddit** only works with a logged-in account's cookies: run `/set-cookies` (bot owner only) with the `reddit_session` cookie value, or set `COOKIES_TXT` to the contents of a `cookies.txt` exported from reddit.com (spare account), or put the file at `/data/cookies.txt` on the volume. See README → *Reddit login cookies*.

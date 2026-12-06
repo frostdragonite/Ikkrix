@@ -22,6 +22,10 @@ if not log.handlers:
     log.propagate = False
 
 
+# Commands whose option values are secrets (e.g. login cookies): logged without them.
+SECRET_OPTION_COMMANDS = {"set-cookies"}
+
+
 def describe_user(user: discord.abc.User) -> str:
     return f"{user.name} ({user.id})"
 
@@ -61,7 +65,11 @@ class UsageLog(commands.Cog):
         if interaction.type is not discord.InteractionType.application_command:
             return
         data = interaction.data or {}
-        command = " ".join([f"/{data.get('name', '?')}", *_flatten_options(data.get("options"))])
+        name = data.get("name", "?")
+        if name in SECRET_OPTION_COMMANDS:
+            command = f"/{name} (options hidden)"
+        else:
+            command = " ".join([f"/{name}", *_flatten_options(data.get("options"))])
         log.info(
             "%s | by %s | in %s",
             command,
