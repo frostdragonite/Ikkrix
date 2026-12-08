@@ -3,7 +3,7 @@
 A Discord bot with two jobs:
 
 - **🐝 Bee Swarm Simulator reminders**: button panels that ping you when planters, bosses, stations and timers are ready again.
-- **🎬 Video re-uploader**: `/reel` re-posts a Facebook, TikTok, X or Reddit video with an info card.
+- **🎬 Video re-uploader**: `/reel` re-posts a Facebook, TikTok or X video with an info card.
 
 Type **`/help`** in Discord any time to see the commands you can use.
 
@@ -16,7 +16,7 @@ Type **`/help`** in Discord any time to see the commands you can use.
 | Command | What it does |
 |---|---|
 | `/help` | Shows what the bot can do and its commands (only you see the reply). |
-| `/reel link: [video_only:]` | Downloads a Facebook, TikTok, X or Reddit video and posts it in the channel. Set `video_only: True` to post just the video without the info card. |
+| `/reel link: [show_info:]` | Downloads a Facebook, TikTok or X video and posts it in the channel. By default it posts just the video; set `show_info: True` to add the info card. |
 | `/my-reminders` | Lists your active reminders, grouped by panel (only you see it). |
 | `/set-respawn-time percentage:` | Sets your monster respawn reduction (0–50%) so boss reminders on the Mob Bosses panel are shorter. Reset existing boss reminders afterwards to apply it. |
 
@@ -30,7 +30,7 @@ Type **`/help`** in Discord any time to see the commands you can use.
 | `/set-destination channel:` | Sets the channel where reminder and timer pings are sent (defaults to the current channel). |
 | `/dump-panel-config` | Sends you the bot's `panel_config.json` as a backup. |
 
-> **Total: 9 slash commands**: 4 for everyone, 5 for admins, plus the bot-owner-only `/set-cookies` (see [Reddit login cookies](#reddit-login-cookies)).
+> **Total: 9 slash commands**: 4 for everyone, 5 for admins.
 > Only `/reel` and `/help` work outside servers that have the bot (see [User install](#user-install)).
 
 ---
@@ -44,18 +44,15 @@ Use **`/reel link:`** and the bot posts the video file with an info card. The bo
 | Facebook | `facebook.com/reel/…`, `/share/r/…`, `/share/v/…`, `/watch?v=…`, `…/videos/…`, `fb.watch/…` | Views · Reactions · Comments · Shares |
 | TikTok | `tiktok.com/@user/video/…`, `vm.tiktok.com/…`, `vt.tiktok.com/…`, `tiktok.com/t/…` | Views · Likes · Comments · Shares |
 | X / Twitter | `x.com/…/status/…`, `twitter.com/…/status/…` | Views · Likes · Reposts · Replies |
-| Reddit | `reddit.com/r/…/comments/…`, `reddit.com/r/…/s/…`, `redd.it/…`, `v.redd.it/…` | Upvotes · Comments |
 
-**Info card:** uploader and length (click to open the original post) · caption · stats in short form like 1.3M (missing ones are hidden) · site logo and post time (in each viewer's timezone). Add `video_only: True` to skip the card.
+**Info card:** uploader and length (click to open the original post) · caption · stats in short form like 1.3M (missing ones are hidden) · site logo and post time (in each viewer's timezone). Shown only with `show_info: True`.
 
 **Limits**
 - Videos up to **5 minutes**. Live streams are refused.
 - Uploads up to the server's limit: **10 MB**, or **50 MB** on servers boosted enough to allow it. Bigger videos are shrunk with ffmpeg when possible.
 - One link per `/reel`.
 
-**Reddit needs a login.** Reddit now refuses all video downloads from logged-out visitors, so Reddit links only work after you give the bot a Reddit account's cookies (see [Reddit login cookies](#reddit-login-cookies)).
-
-**Not supported:** YouTube, Instagram and Threads. YouTube and Instagram often block downloads from servers or need a login, and the downloader has no Threads support yet.
+**Not supported:** Reddit, YouTube, Instagram and Threads. Reddit blocks downloads even with a logged-in account, YouTube and Instagram often block downloads from servers or need a login, and the downloader has no Threads support yet.
 
 ---
 
@@ -101,7 +98,7 @@ To use `/reel` and `/help` in servers that **don't** have the bot, or in DMs:
 | `DISCORD_BOT_TOKEN` | ✅ | Bot token (`DISCORD_TOKEN` also works). |
 | `DATA_DIR` | for hosting | Folder for `panel_config.json` (e.g. `/data` on a Railway volume). |
 | `PROXY_URL` | optional | `http://user:pass@host:port` if a video site blocks the server's IP. |
-| `COOKIES_TXT` / `COOKIES_FILE` | optional | Login cookies (needed for Reddit). See [Reddit login cookies](#reddit-login-cookies). Without either, the bot also checks `$DATA_DIR/cookies.txt`. |
+| `COOKIES_TXT` / `COOKIES_FILE` | optional | Login cookies (Netscape `cookies.txt`) for a site that needs a login. Without either, the bot also checks `$DATA_DIR/cookies.txt`. Not needed for Facebook, TikTok or X. |
 
 ### Local (Python)
 ```powershell
@@ -120,22 +117,6 @@ docker compose up -d --build
 ```powershell
 docker compose logs -f
 ```
-
-### Reddit login cookies
-
-Reddit only allows video downloads for logged-in accounts. Use a **spare Reddit account**, not your main one: the cookie gives full access to that account, and automated downloads can get an account flagged.
-
-**Easiest: `/set-cookies` (bot owner only)**
-1. Log in to reddit.com in your browser with the spare account.
-2. Open dev tools (F12) → **Application** (Chrome/Edge) or **Storage** (Firefox) → **Cookies** → `https://www.reddit.com`.
-3. Copy the **Value** of the `reddit_session` cookie.
-4. In Discord, run `/set-cookies reddit_session:` and paste it. The reply is only visible to you, and the value is never shown or logged.
-
-Run `/set-cookies` with no value to check whether a login is set, or `/set-cookies reddit_session: clear` to remove it. To update an expired login, just run it again with the new value; no restart needed. The cookie is saved to `$DATA_DIR/cookies.txt`, so on Railway it lives on the `/data` volume.
-
-**Alternatively, a full cookies file:** export reddit.com's cookies in Netscape `cookies.txt` format (e.g. *Get cookies.txt LOCALLY*, current site only) and save it as `data/cookies.txt` (Docker) or `cookies.txt` in the project folder, or paste its contents into a `COOKIES_TXT` variable (Railway). A cookie set with `/set-cookies` takes priority over `COOKIES_TXT`.
-
-Keep cookies secret: never commit them or paste them in a public chat. `cookies.txt` is git-ignored and excluded from the Docker image. Cookies expire eventually; when Reddit links start saying the login doesn't work anymore, export fresh ones.
 
 ### Railway
 Deploys from the `Dockerfile`. Set `DISCORD_BOT_TOKEN`, add a volume at `/data`, and set `DATA_DIR=/data`. See [DEPLOY.md](DEPLOY.md).

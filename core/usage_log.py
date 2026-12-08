@@ -23,7 +23,7 @@ if not log.handlers:
 
 
 # Commands whose option values are secrets (e.g. login cookies): logged without them.
-SECRET_OPTION_COMMANDS = {"set-cookies"}
+SECRET_OPTION_COMMANDS: set[str] = set()
 
 
 def describe_user(user: discord.abc.User) -> str:

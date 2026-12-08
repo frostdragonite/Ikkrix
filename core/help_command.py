@@ -13,7 +13,7 @@ from discord.ext import commands
 HELP_SECTIONS = [
     (
         "🎬 Videos",
-        "Re-post a **Facebook, TikTok, X or Reddit** video with its info (max 5 minutes)",
+        "Re-post a **Facebook, TikTok or X** video with its info (max 5 minutes)",
         ["reel"],
         False,
     ),
@@ -34,7 +34,7 @@ HELP_SECTIONS = [
 # Commands that work even where the bot isn't in the server (user-installed app) / in DMs
 WORKS_EVERYWHERE = {"reel", "help"}
 # Bot-owner tools, never listed in /help
-HIDDEN = {"set-cookies"}
+HIDDEN: set[str] = set()
 
 
 class HelpCommand(commands.Cog):
