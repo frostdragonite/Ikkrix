@@ -348,6 +348,21 @@ async def _shrink(src: str, dst: str, duration: float, max_bytes: int) -> bool:
     return proc.returncode == 0 and os.path.exists(dst) and os.path.getsize(dst) <= max_bytes
 
 
+async def _strip_audio(src: str, dst: str) -> bool:
+    """Copy src to dst without its audio track (video is not re-encoded)."""
+    if not shutil.which("ffmpeg"):
+        return False
+    proc = await asyncio.create_subprocess_exec(
+        "ffmpeg", "-y", "-loglevel", "error", "-i", src,
+        "-map", "0:v:0", "-c:v", "copy", "-an",
+        "-movflags", "+faststart", dst,
+        stdout=asyncio.subprocess.DEVNULL,
+        stderr=asyncio.subprocess.DEVNULL,
+    )
+    await proc.wait()
+    return proc.returncode == 0 and os.path.exists(dst) and os.path.getsize(dst) > 0
+
+
 def _mb(path: str) -> str:
     try:
         return f"({os.path.getsize(path) / 1024 / 1024:.1f} MB)"
@@ -403,11 +418,13 @@ class VideoLinks(commands.Cog):
     @app_commands.command(name="reel", description="Download a Facebook, TikTok or X video and post it here")
     @app_commands.describe(
         link="Facebook, TikTok or X (Twitter) video link",
-        show_info="Also post the info card: uploader, caption, stats (default: False, video only)",
+        no_embed="Post only the video, without the info card (default: True)",
+        mute="Remove the sound from the video (default: False)",
     )
     @app_commands.allowed_installs(guilds=True, users=True)
     @app_commands.allowed_contexts(guilds=True, dms=True, private_channels=True)
-    async def reel(self, interaction: discord.Interaction, link: str, show_info: bool = False):
+    async def reel(self, interaction: discord.Interaction, link: str,
+                   no_embed: bool = True, mute: bool = False):
         links = find_links(link)
         if not links:
             await interaction.response.send_message(
@@ -423,15 +440,21 @@ class VideoLinks(commands.Cog):
             with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
                 try:
                     info, path = await self._prepare(url, tmp, limit)
+                    if mute:
+                        muted = os.path.join(tmp, "muted.mp4")
+                        if not await _strip_audio(path, muted):
+                            raise PostError("Couldn't remove the sound from that video.")
+                        path = muted
                     video = discord.File(path, filename="video.mp4")
                     try:
-                        if not show_info:
+                        if no_embed:
                             await interaction.followup.send(file=video)
                         else:
                             await interaction.followup.send(embed=build_embed(info, platform), file=video)
                     finally:
                         video.close()  # release the file so the temp folder can be deleted (Windows)
-                    log.info("/reel %s %s -> posted %s | by %s", platform.name, url, _mb(path),
+                    log.info("/reel %s %s -> posted %s%s | by %s", platform.name, url, _mb(path),
+                             " muted" if mute else "",
                              describe_user(interaction.user))
                     return
                 except PostError as e:

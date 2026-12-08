@@ -13,7 +13,7 @@ from discord.ext import commands
 HELP_SECTIONS = [
     (
         "🎬 Videos",
-        "Re-post a **Facebook, TikTok or X** video with its info (max 5 minutes)",
+        "Re-post a **Facebook, TikTok or X** video, with or without sound and info card (max 5 minutes)",
         ["reel"],
         False,
     ),

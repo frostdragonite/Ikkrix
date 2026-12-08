@@ -16,7 +16,7 @@ Type **`/help`** in Discord any time to see the commands you can use.
 | Command | What it does |
 |---|---|
 | `/help` | Shows what the bot can do and its commands (only you see the reply). |
-| `/reel link: [show_info:]` | Downloads a Facebook, TikTok or X video and posts it in the channel. By default it posts just the video; set `show_info: True` to add the info card. |
+| `/reel link: [no_embed:] [mute:]` | Downloads a Facebook, TikTok or X video and posts it in the channel. By default it posts just the video; set `no_embed: False` to add the info card, or `mute: True` to remove the sound. |
 | `/my-reminders` | Lists your active reminders, grouped by panel (only you see it). |
 | `/set-respawn-time percentage:` | Sets your monster respawn reduction (0–50%) so boss reminders on the Mob Bosses panel are shorter. Reset existing boss reminders afterwards to apply it. |
 
@@ -37,7 +37,7 @@ Type **`/help`** in Discord any time to see the commands you can use.
 
 ## 🎬 Video re-uploader
 
-Use **`/reel link:`** and the bot posts the video file with an info card. The bot does **not** read chat for links, so nothing gets re-posted unless someone asks for it with `/reel`.
+Use **`/reel link:`** and the bot posts the video file (add the info card with `no_embed: False`, remove the sound with `mute: True`). The bot does **not** read chat for links, so nothing gets re-posted unless someone asks for it with `/reel`.
 
 | Platform | Links it recognises | Stats shown |
 |---|---|---|
@@ -45,7 +45,7 @@ Use **`/reel link:`** and the bot posts the video file with an info card. The bo
 | TikTok | `tiktok.com/@user/video/…`, `vm.tiktok.com/…`, `vt.tiktok.com/…`, `tiktok.com/t/…` | Views · Likes · Comments · Shares |
 | X / Twitter | `x.com/…/status/…`, `twitter.com/…/status/…` | Views · Likes · Reposts · Replies |
 
-**Info card:** uploader and length (click to open the original post) · caption · stats in short form like 1.3M (missing ones are hidden) · site logo and post time (in each viewer's timezone). Shown only with `show_info: True`.
+**Info card:** uploader and length (click to open the original post) · caption · stats in short form like 1.3M (missing ones are hidden) · site logo and post time (in each viewer's timezone). Shown only with `no_embed: False`.
 
 **Limits**
 - Videos up to **5 minutes**. Live streams are refused.
