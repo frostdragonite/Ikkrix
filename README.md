@@ -1,9 +1,10 @@
 # FrostyBot
 
-A Discord bot with two jobs:
+A Discord bot with three jobs:
 
 - **🐝 Bee Swarm Simulator reminders**: button panels that ping you when planters, bosses, stations and timers are ready again.
 - **🎬 Video re-uploader**: `/reel` re-posts a Facebook, TikTok or X video with an info card.
+- **📘 Facebook posts**: `/fb` shows a public Facebook post or photo that Discord only previews as "Log in to view".
 
 Type **`/help`** in Discord any time to see the commands you can use.
 
@@ -17,6 +18,7 @@ Type **`/help`** in Discord any time to see the commands you can use.
 |---|---|
 | `/help` | Shows what the bot can do and its commands (only you see the reply). |
 | `/reel link: [no_embed:] [mute:]` | Downloads a Facebook, TikTok or X video and posts it in the channel. By default it posts just the video; set `no_embed: False` to add the info card, or `mute: True` to remove the sound. |
+| `/fb link:` | Shows a public Facebook post (author or group, text, first photo) as an embed. |
 | `/my-reminders` | Lists your active reminders, grouped by panel (only you see it). |
 | `/set-respawn-time percentage:` | Sets your monster respawn reduction (0–50%) so boss reminders on the Mob Bosses panel are shorter. Reset existing boss reminders afterwards to apply it. |
 
@@ -30,8 +32,8 @@ Type **`/help`** in Discord any time to see the commands you can use.
 | `/set-destination channel:` | Sets the channel where reminder and timer pings are sent (defaults to the current channel). |
 | `/dump-panel-config` | Sends you the bot's `panel_config.json` as a backup. |
 
-> **Total: 9 slash commands**: 4 for everyone, 5 for admins.
-> Only `/reel` and `/help` work outside servers that have the bot (see [User install](#user-install)).
+> **Total: 10 slash commands**: 5 for everyone, 5 for admins.
+> Only `/reel`, `/fb` and `/help` work outside servers that have the bot (see [User install](#user-install)).
 
 ---
 
@@ -53,6 +55,18 @@ Use **`/reel link:`** and the bot posts the video file (add the info card with `
 - One link per `/reel`.
 
 **Not supported:** Reddit, YouTube, Instagram and Threads. Reddit blocks downloads even with a logged-in account, YouTube and Instagram often block downloads from servers or need a login, and the downloader has no Threads support yet.
+
+---
+
+## 📘 Facebook posts
+
+Facebook shows Discord's link preview a "Log in or sign up to view" page. **`/fb link:`** fetches the post the way Facebook's own link-preview crawler does, and posts its own card:
+
+- **Author:** the page or group name (click it to open the post)
+- **Text:** the post's text
+- **Photo:** the first photo, re-uploaded so it doesn't expire
+
+It accepts any `facebook.com`, `fb.com`, `fb.me` or `fb.watch` link, including `share/p/…` links. Only **public** posts work: friends-only posts and private groups get an error. Posts with several photos show only the first one. For videos and reels use `/reel`.
 
 ---
 
@@ -143,6 +157,7 @@ bot.py                 starts the bot, loads everything below
 core/                  shared services: config, reminders, admin commands, /help, usage log
 panels/                one file per Bee Swarm panel
 features/video_links.py  the video re-uploader and /reel
+features/facebook_posts.py  /fb (Facebook post embeds)
 data/                  local Docker data (git-ignored)
 ```
 

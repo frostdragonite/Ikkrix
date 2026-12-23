@@ -18,6 +18,12 @@ HELP_SECTIONS = [
         False,
     ),
     (
+        "📘 Facebook posts",
+        "Show a public **Facebook** post or photo that Discord can only preview as \"Log in to view\"",
+        ["fb"],
+        False,
+    ),
+    (
         "🐝 Bee Swarm reminders",
         "Click a button on a panel to start that cooldown. I'll ping you in the reminder channel "
         "when it's ready. Click it again to cancel or reset.",
@@ -32,7 +38,7 @@ HELP_SECTIONS = [
     ),
 ]
 # Commands that work even where the bot isn't in the server (user-installed app) / in DMs
-WORKS_EVERYWHERE = {"reel", "help"}
+WORKS_EVERYWHERE = {"reel", "fb", "help"}
 # Bot-owner tools, never listed in /help
 HIDDEN: set[str] = set()
 
@@ -82,7 +88,7 @@ class HelpCommand(commands.Cog):
             embed.add_field(name="📋 Other", value="\n".join(extra)[:1024], inline=False)
 
         if not in_bot_server:
-            embed.set_footer(text="Only /reel and /help work here. The other commands work in servers that have the bot.")
+            embed.set_footer(text="Only /reel, /fb and /help work here. The other commands work in servers that have the bot.")
         elif not is_admin:
             embed.set_footer(text="Admins can also see the server setup commands.")
         return embed
