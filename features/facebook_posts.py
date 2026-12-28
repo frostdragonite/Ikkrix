@@ -25,7 +25,9 @@ from core.usage_log import describe_user, log
 
 FB_COLOR = 0x1877F2
 FB_ICON = "https://www.google.com/s2/favicons?domain=facebook.com&sz=64"
-CRAWLER_UA = "facebookexternalhit/1.1 (+http://www.facebook.com/externalhit_uatext.php)"
+# Keep it this short: with the "(+http://…externalhit_uatext.php)" suffix Facebook hands out
+# lookaside.fbsbx.com photo links, which often answer with a login page instead of the photo.
+CRAWLER_UA = "facebookexternalhit/1.1"
 ERROR_DELETE_AFTER = 20  # seconds
 MAX_TEXT = 4000  # embed description limit is 4096
 MAX_PAGE_BYTES = 5 * 1024 * 1024
@@ -67,11 +69,14 @@ def parse_post(page: str) -> dict:
         raise FbError("Facebook wouldn't show that post without a login. It's probably not public "
                       "(friends-only, a private group, or deleted).")
 
-    # Titles look like "Group or Page | post text… | Facebook"
+    # Titles look like "Group or Page | post text… | Facebook", or just "Person's Name"
+    # for a post on someone's profile.
     parts = [p.strip() for p in re.sub(r"\s*\|\s*Facebook$", "", title).split(" | ")]
-    author = parts[0] if len(parts) >= 2 else ""
-    if not text and len(parts) >= 1:
-        text = parts[-1]
+    if len(parts) >= 2:
+        author = parts[0]
+        text = text or parts[-1]
+    else:
+        author = parts[0] if parts[0] != text else ""
     return {
         "author": author,
         "text": text,
@@ -90,6 +95,12 @@ def build_embed(post: dict, link: str, image_name: str | None) -> discord.Embed:
         embed.set_image(url=f"attachment://{image_name}")
     embed.set_footer(text="Facebook", icon_url=FB_ICON)
     return embed
+
+
+def _photo_urls(image: str) -> list[str]:
+    """The full-size photo first: og:image carries ctp=p600x600, which shrinks it to ~600 px."""
+    full = re.sub(r"&ctp=p\d+x\d+", "", image)
+    return [full, image] if full != image else [image]
 
 
 async def _read_capped(resp: aiohttp.ClientResponse, limit: int) -> bytes:
@@ -130,14 +141,18 @@ class FacebookPosts(commands.Cog):
                 page, _ = await self._fetch(session, url, MAX_PAGE_BYTES)
                 post = parse_post(page.decode("utf-8", errors="replace"))
 
-                photo = None
+                photo, no_photo = None, "no photo in the post"
                 if post["image"]:
-                    try:
-                        data, ctype = await self._fetch(session, post["image"], MAX_IMAGE_BYTES)
-                        ext = "png" if "png" in ctype else "webp" if "webp" in ctype else "jpg"
-                        photo = (data, f"photo.{ext}")
-                    except (FbError, aiohttp.ClientError, TimeoutError):
-                        photo = None  # still post the text
+                    for image_url in _photo_urls(post["image"]):
+                        try:
+                            data, ctype = await self._fetch(session, image_url, MAX_IMAGE_BYTES)
+                            if not ctype.startswith("image/"):  # a login page, not the photo
+                                raise FbError(f"photo link gave {ctype or 'no content type'}")
+                            ext = "png" if "png" in ctype else "webp" if "webp" in ctype else "jpg"
+                            photo = (data, f"photo.{ext}")
+                            break
+                        except (FbError, aiohttp.ClientError, TimeoutError) as e:
+                            no_photo = str(e) or type(e).__name__  # still post the text
 
             embed = build_embed(post, url, photo[1] if photo else None)
             if photo:
@@ -145,7 +160,8 @@ class FacebookPosts(commands.Cog):
                     embed=embed, file=discord.File(io.BytesIO(photo[0]), filename=photo[1]))
             else:
                 await interaction.followup.send(embed=embed)
-            log.info("/fb %s -> posted%s | by %s", url, " with photo" if photo else "",
+            log.info("/fb %s -> posted %s | by %s", url,
+                     "with photo" if photo else f"without photo ({no_photo})",
                      describe_user(interaction.user))
             return
         except FbError as e:
