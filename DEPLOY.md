@@ -31,6 +31,16 @@ Config is stored in `panel_config.json`. On many hosts, redeploy = fresh filesys
 
 `docker compose up -d --build` runs the bot with `./data` mounted as `/data` (`DATA_DIR=/data`), so data persists between runs. See `docker-compose.yml`.
 
+### Auto-update on Windows
+
+`update.bat` checks GitHub for new commits on `master`; if there are any, it pulls them and rebuilds the bot. Schedule it once (use the real path):
+
+```powershell
+schtasks /create /tn "FrostyBot Update" /tr "C:\path\to\Ikkrix\update.bat" /sc minute /mo 10
+```
+
+It only runs while someone is signed in and Docker Desktop is running. To turn it off: `schtasks /delete /tn "FrostyBot Update"`.
+
 ---
 
 ## Alternative: database
